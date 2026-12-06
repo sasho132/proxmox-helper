@@ -128,6 +128,12 @@ type (
 		id  int
 		err error
 	}
+	// backupCfgMsg carries the storages a backup's disks were on.
+	backupCfgMsg struct {
+		volid    string
+		storages []string
+		err      error
+	}
 	// opEvent carries output lines and, last, the result of an operation.
 	// Both travel on one channel so the result never overtakes its output.
 	opEvent struct {
@@ -218,11 +224,15 @@ type restoreForm struct {
 	idInput textinput.Model
 	idTyped bool // user edited the VMID, so don't overwrite it with nextid
 	storage int  // 0 = original storages, else restoreStorages()[storage-1]
-	unique  bool
-	start   bool
-	field   int
-	err     string
-	opt     pve.RestoreOptions // filled on submit, used on confirm
+	// origin is where the backed-up disks were; missing are those of them
+	// this node does not have, so "original storage" cannot work.
+	origin, missing []string
+	cfgErr          string
+	unique          bool
+	start           bool
+	field           int
+	err             string
+	opt             pve.RestoreOptions // filled on submit, used on confirm
 }
 
 // missing marks a guest that no longer exists but still has backups.
@@ -269,6 +279,9 @@ func (m *Model) SetSize(w, h int) {
 	m.width, m.height = w, h
 	m.logView.Width = w
 	m.logView.Height = max(h-2, 1)
+	if m.mode == modeLog {
+		m.refreshLog() // re-wrap for the new width
+	}
 	m.create.name.Width = min(w-24, 40)
 	m.create.desc.Width = min(w-24, 70)
 	m.clampGuests()
@@ -510,6 +523,10 @@ func (m *Model) Update(msg tea.Msg) tea.Cmd {
 		m.rebuildGuestList()
 		return nil
 
+	case backupCfgMsg:
+		m.applyBackupConfig(msg)
+		return nil
+
 	case nextIDMsg:
 		if msg.err == nil && !m.restore.idTyped {
 			m.restore.idInput.SetValue(fmt.Sprint(msg.id))
@@ -620,7 +637,7 @@ func (m *Model) applyEvent(e opEvent) tea.Cmd {
 	name := m.guestLabel(e.vmid)
 	if e.err != nil {
 		s.appendLog("→ failed: " + e.err.Error())
-		m.setNotice(fmt.Sprintf("%s: %s failed: %s", name, e.label, e.err), true)
+		m.setNotice(fmt.Sprintf("%s: %s failed (L for the full log): %s", name, e.label, e.err), true)
 	} else {
 		s.appendLog(fmt.Sprintf("→ done in %s", format.Duration(elapsed)))
 		m.setNotice(fmt.Sprintf("%s: %s done", name, e.label), false)

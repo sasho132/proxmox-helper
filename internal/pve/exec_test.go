@@ -68,3 +68,21 @@ func TestRestoreBackupArgs(t *testing.T) {
 		t.Errorf("calls\n%s\nwant\n%s", calls, want)
 	}
 }
+
+func TestConfigStorages(t *testing.T) {
+	ct := "arch: amd64\nhostname: wiki\nrootfs: local:108/vm-108-disk-0.raw,size=8G\n" +
+		"mp0: tank:subvol-108-disk-1,mp=/data,size=50G\nmp1: /mnt/media,mp=/media\n" +
+		"[snap1]\nrootfs: other:vm-108-disk-0,size=8G\n"
+	if got := strings.Join(ConfigStorages(ct, KindLXC), ","); got != "local,tank" {
+		t.Errorf("lxc: %q", got)
+	}
+	vm := "#qmdump#map:scsi0:drive-scsi0:local-zfs:raw:\n#qmdump#map:efidisk0:drive-efidisk0:local-zfs:raw:\n" +
+		"ide2: local:iso/debian.iso,media=cdrom\nscsi0: local-zfs:vm-100-disk-0,size=32G\n"
+	if got := strings.Join(ConfigStorages(vm, KindQemu), ","); got != "local-zfs" {
+		t.Errorf("qemu with map: %q", got)
+	}
+	noMap := "ide2: none,media=cdrom\nvirtio0: ceph:vm-100-disk-0,size=32G\nsata1: local-lvm:vm-100-disk-1\n"
+	if got := strings.Join(ConfigStorages(noMap, KindQemu), ","); got != "ceph,local-lvm" {
+		t.Errorf("qemu without map: %q", got)
+	}
+}

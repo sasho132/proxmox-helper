@@ -132,6 +132,8 @@ type Backend interface {
 	RunBackup(ctx context.Context, g Guest, storage Storage, mode string, onLine func(string)) error
 	// RestoreBackup restores an archive (pct restore / qmrestore), streaming output.
 	RestoreBackup(ctx context.Context, b Backup, opt RestoreOptions, onLine func(string)) error
+	// BackupConfig returns the guest config stored in a backup archive.
+	BackupConfig(ctx context.Context, b Backup) (string, error)
 	// NextVMID returns the next free VMID (want 0) or checks that want is free.
 	NextVMID(ctx context.Context, want int) (int, error)
 

@@ -424,6 +424,12 @@ func (m *Model) viewRestore() string {
 	st := m.restoreStorages()
 	storage := "original storage"
 	note := "  each disk goes back where it was"
+	switch {
+	case len(r.missing) > 0:
+		note = "  " + theme.Err.Render("won't work: "+quoteList(r.missing)+" is not usable here")
+	case len(r.origin) > 0:
+		note += " (" + strings.Join(r.origin, ", ") + ")"
+	}
 	if r.storage > 0 && r.storage <= len(st) {
 		x := st[r.storage-1]
 		storage = x.Name
@@ -435,6 +441,13 @@ func (m *Model) viewRestore() string {
 	s.WriteByte('\n')
 	if r.err != "" {
 		s.WriteString("   " + theme.Err.Render("✗ "+r.err) + "\n\n")
+	}
+	if len(r.missing) > 0 {
+		s.WriteString("   " + theme.Warn.Render(fmt.Sprintf("⚠ The backup's disks were on %s, which is missing on this node, inactive,", quoteList(r.missing))) + "\n")
+		s.WriteString("   " + theme.Warn.Render("  or not allowed to hold "+map[pve.Kind]string{pve.KindLXC: "container", pve.KindQemu: "VM"}[b.GuestKind()]+" disks.") + "\n")
+		s.WriteString("   " + theme.Faint.Render("Pick the storage to restore to above.") + "\n")
+	} else if r.cfgErr != "" {
+		s.WriteString("   " + theme.Faint.Render("Could not read the backup's config: "+r.cfgErr) + "\n")
 	}
 	if exists && !r.newID {
 		s.WriteString("   " + theme.Warn.Render("⚠ Overwriting replaces the current disks and config; its snapshots are lost.") + "\n")

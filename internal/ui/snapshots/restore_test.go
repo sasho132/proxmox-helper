@@ -31,3 +31,44 @@ func TestOpenRestoreDefaults(t *testing.T) {
 		t.Error("the default must never be a forced overwrite")
 	}
 }
+
+// A backup whose disks were on a storage that can't take container disks
+// here (absent, or like "local" without rootdir content) must not default
+// to "original storage", which Proxmox rejects with exit 255.
+func TestRestoreUnusableOriginalStorage(t *testing.T) {
+	m := New(pve.NewFake())
+	m.real = []pve.Guest{{VMID: 100, Name: "pihole", Kind: pve.KindLXC, Status: "running"}}
+	m.guests = m.real
+	m.disks = []pve.StorageStatus{
+		{Name: "local", Type: "dir", Content: "backup,iso,vztmpl", Active: true, Enabled: true},
+		{Name: "local-lvm", Type: "lvmthin", Content: "images,rootdir", Active: true, Enabled: true},
+	}
+	b := pve.Backup{VMID: 100, Volid: "local:backup/vzdump-lxc-100-x.tar.zst"}
+	for _, c := range []struct {
+		origin  []string
+		missing string
+	}{
+		{[]string{"local"}, "local"},     // exists, but no rootdir content
+		{[]string{"old-zfs"}, "old-zfs"}, // not on this node
+		{[]string{"local-lvm"}, ""},      // fine: keep "original storage"
+	} {
+		m.mode = modeList
+		m.openRestore(b)
+		m.applyBackupConfig(backupCfgMsg{volid: b.Volid, storages: c.origin})
+		r := m.restore
+		got := ""
+		if len(r.missing) > 0 {
+			got = r.missing[0]
+		}
+		if got != c.missing {
+			t.Errorf("%v: missing %q, want %q", c.origin, got, c.missing)
+		}
+		wantStorage := 0
+		if c.missing != "" {
+			wantStorage = 1 // local-lvm preselected
+		}
+		if r.storage != wantStorage {
+			t.Errorf("%v: storage choice %d, want %d", c.origin, r.storage, wantStorage)
+		}
+	}
+}

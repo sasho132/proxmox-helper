@@ -67,6 +67,7 @@ func (m *Model) openRestore(b pve.Backup) tea.Cmd {
 	r.unique = exists
 	r.start = false
 	r.storage = 0
+	r.origin, r.missing, r.cfgErr = nil, nil, ""
 	r.field = 0
 	r.err = ""
 	r.idTyped = false
@@ -74,11 +75,44 @@ func (m *Model) openRestore(b pve.Backup) tea.Cmd {
 	r.idInput.Blur()
 	m.mode = modeRestore
 	bk := m.backend
-	return func() tea.Msg {
+	return tea.Batch(func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		id, err := bk.NextVMID(ctx, 0)
 		return nextIDMsg{id: id, err: err}
+	}, func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		cfg, err := bk.BackupConfig(ctx, b)
+		return backupCfgMsg{volid: b.Volid, storages: pve.ConfigStorages(cfg, b.GuestKind()), err: err}
+	})
+}
+
+// applyBackupConfig notes where the backup's disks were. If one of those
+// storages is not on this node, or can't hold this kind of guest's disks
+// (e.g. "local" without rootdir content), restoring to "original storage"
+// fails, so a usable storage is preselected.
+func (m *Model) applyBackupConfig(msg backupCfgMsg) {
+	r := &m.restore
+	if m.mode != modeRestore || msg.volid != r.backup.Volid {
+		return
+	}
+	if msg.err != nil {
+		r.cfgErr = msg.err.Error()
+		return
+	}
+	have := map[string]bool{}
+	for _, s := range m.restoreStorages() {
+		have[s.Name] = true
+	}
+	r.origin, r.missing = msg.storages, nil
+	for _, st := range msg.storages {
+		if !have[st] {
+			r.missing = append(r.missing, st)
+		}
+	}
+	if len(r.missing) > 0 && r.storage == 0 && len(m.restoreStorages()) > 0 {
+		r.storage = 1
 	}
 }
 
@@ -157,6 +191,9 @@ func (m *Model) submitRestore() tea.Cmd {
 	}
 	if st := m.restoreStorages(); r.storage > 0 && r.storage <= len(st) {
 		opt.Storage = st[r.storage-1].Name
+	} else if len(r.missing) > 0 {
+		r.err = fmt.Sprintf("storage %s can't take these disks here: pick a storage", quoteList(r.missing))
+		return nil
 	}
 	kind := map[pve.Kind]string{pve.KindLXC: "CT", pve.KindQemu: "VM"}[b.GuestKind()]
 	when := b.Time.Format("2006-01-02 15:04")
@@ -215,4 +252,12 @@ func (m *Model) startRestore() tea.Cmd {
 			}
 			return bk.RestoreBackup(ctx, b, opt, onLine)
 		})
+}
+
+func quoteList(names []string) string {
+	q := make([]string, len(names))
+	for i, n := range names {
+		q[i] = "'" + n + "'"
+	}
+	return strings.Join(q, ", ")
 }

@@ -207,6 +207,7 @@ func (m *Model) SetSize(w, h int) {
 	m.filter.Width = max(w-4, 10)
 	m.logView.Width = w
 	m.logView.Height = max(h-2, 1)
+	m.refreshLog() // re-wrap for the new width
 	m.clamp()
 }
 

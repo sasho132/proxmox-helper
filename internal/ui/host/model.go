@@ -144,6 +144,7 @@ func (m *Model) SetSize(w, h int) {
 	m.width, m.height = w, h
 	m.logView.Width = w
 	m.logView.Height = max(h-2, 1)
+	m.refreshLog() // re-wrap for the new width
 }
 
 func (m *Model) Capturing() bool { return m.mode != modeMain }
@@ -524,7 +525,7 @@ func (m *Model) handlePackagesKey(msg tea.KeyMsg) tea.Cmd {
 
 func (m *Model) refreshLog() {
 	follow := m.logView.AtBottom()
-	m.logView.SetContent(renderLog(m.log))
+	m.logView.SetContent(format.Wrap(renderLog(m.log), m.logView.Width-1))
 	if follow {
 		m.logView.GotoBottom()
 	}

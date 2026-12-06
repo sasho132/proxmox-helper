@@ -9,6 +9,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"proxmox-helper/internal/pve"
+	"proxmox-helper/internal/ui/format"
 	upd "proxmox-helper/internal/updater"
 )
 
@@ -548,7 +549,7 @@ func (m *Model) refreshLog() {
 		return
 	}
 	follow := m.logView.AtBottom()
-	m.logView.SetContent(renderLog(r.log))
+	m.logView.SetContent(format.Wrap(renderLog(r.log), m.logView.Width-1))
 	if follow {
 		m.logView.GotoBottom()
 	}

@@ -300,6 +300,13 @@ func (f *Fake) RestoreBackup(ctx context.Context, b Backup, opt RestoreOptions, 
 	}
 	storage := opt.Storage
 	if storage == "" {
+		cfg, _ := f.BackupConfig(ctx, b)
+		for _, st := range ConfigStorages(cfg, kind) {
+			if !fakeStorageExists(st) {
+				onLine(fmt.Sprintf("recovering backed-up configuration from '%s'", b.Volid))
+				return fmt.Errorf("unable to restore %s %d - storage '%s' does not exist", label, opt.VMID, st)
+			}
+		}
 		storage = "local-lvm"
 	}
 	if kind == KindLXC {
@@ -351,6 +358,30 @@ func (f *Fake) RestoreBackup(ctx context.Context, b Backup, opt RestoreOptions, 
 	delete(f.snaps, opt.VMID)
 	delete(f.parents, opt.VMID)
 	return nil
+}
+
+// BackupConfig: the old-wiki container (108) was on a storage this node no
+// longer has, so restoring it to its original storage fails.
+func (f *Fake) BackupConfig(ctx context.Context, b Backup) (string, error) {
+	if err := sleep(ctx, 150); err != nil {
+		return "", err
+	}
+	if b.GuestKind() == KindLXC {
+		st := "local-lvm"
+		if b.VMID == 108 {
+			st = "old-zfs"
+		}
+		return fmt.Sprintf("arch: amd64\ncores: 2\nhostname: ct%d\nmemory: 1024\nrootfs: %s:vm-%d-disk-0,size=8G\nmp0: /mnt/media,mp=/media\n", b.VMID, st, b.VMID), nil
+	}
+	return fmt.Sprintf("#qmdump#map:scsi0:drive-scsi0:local-lvm:raw:\nboot: order=scsi0\nide2: local:iso/debian-12.iso,media=cdrom\nmemory: 4096\nscsi0: local-lvm:vm-%d-disk-0,size=32G\n", b.VMID), nil
+}
+
+func fakeStorageExists(name string) bool {
+	switch name {
+	case "local", "local-lvm", "nfs-media", "pbs", "tank":
+		return true
+	}
+	return false
 }
 
 func (f *Fake) NextVMID(ctx context.Context, want int) (int, error) {

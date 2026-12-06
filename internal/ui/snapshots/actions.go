@@ -421,7 +421,7 @@ func (m *Model) openLog(vmid int) {
 
 func (m *Model) refreshLog() {
 	follow := m.logView.AtBottom()
-	m.logView.SetContent(renderLog(m.st(m.logID).log))
+	m.logView.SetContent(format.Wrap(renderLog(m.st(m.logID).log), m.logView.Width-1))
 	if follow {
 		m.logView.GotoBottom()
 	}

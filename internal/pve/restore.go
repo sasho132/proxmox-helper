@@ -2,7 +2,9 @@ package pve
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -68,6 +70,76 @@ func (n *Node) RestoreBackup(ctx context.Context, b Backup, opt RestoreOptions, 
 		}
 	}
 	return nil
+}
+
+func (n *Node) BackupConfig(ctx context.Context, b Backup) (string, error) {
+	out, err := run(ctx, "pvesh", "get", "/nodes/"+n.name+"/vzdump/extractconfig",
+		"--volume", b.Volid, "--output-format", "json")
+	if err != nil {
+		return "", err
+	}
+	var cfg string
+	if err := json.Unmarshal(out, &cfg); err != nil {
+		return "", fmt.Errorf("parse backup config: %w", err)
+	}
+	return cfg, nil
+}
+
+var (
+	lxcVolumeKey  = regexp.MustCompile(`^(rootfs|mp\d+)$`)
+	qemuVolumeKey = regexp.MustCompile(`^(scsi|virtio|sata|ide|efidisk|tpmstate)\d+$`)
+)
+
+// ConfigStorages lists the storages a backed-up guest's disks were on, from
+// its config (BackupConfig), in order and without duplicates. Bind mounts,
+// CD-ROMs and snapshot sections are ignored. For VMs the "#qmdump#map"
+// lines vzdump writes are used when present: qmrestore goes by those.
+func ConfigStorages(cfg string, kind Kind) []string {
+	var out []string
+	seen := map[string]bool{}
+	add := func(st string) {
+		if st != "" && !seen[st] {
+			seen[st] = true
+			out = append(out, st)
+		}
+	}
+	var fromMap, fromKeys []string
+	for _, line := range strings.Split(cfg, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "[") {
+			break // snapshot sections follow the current config
+		}
+		if rest, ok := strings.CutPrefix(line, "#qmdump#map:"); ok {
+			// #qmdump#map:<dev>:<drive>:<storage>:<format>:
+			if f := strings.Split(rest, ":"); len(f) >= 3 {
+				fromMap = append(fromMap, f[2])
+			}
+			continue
+		}
+		key, val, ok := strings.Cut(line, ":")
+		if !ok || strings.HasPrefix(key, "#") {
+			continue
+		}
+		key, val = strings.TrimSpace(key), strings.TrimSpace(val)
+		isVol := lxcVolumeKey.MatchString(key)
+		if kind == KindQemu {
+			isVol = qemuVolumeKey.MatchString(key) && !strings.Contains(val, "media=cdrom")
+		}
+		if !isVol || strings.HasPrefix(val, "/") || strings.HasPrefix(val, "none") {
+			continue
+		}
+		if st, _, ok := strings.Cut(val, ":"); ok {
+			fromKeys = append(fromKeys, st)
+		}
+	}
+	src := fromKeys
+	if kind == KindQemu && len(fromMap) > 0 {
+		src = fromMap
+	}
+	for _, st := range src {
+		add(st)
+	}
+	return out
 }
 
 // NextVMID returns the lowest free VMID in the cluster (want 0), or checks

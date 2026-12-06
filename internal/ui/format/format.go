@@ -3,7 +3,10 @@ package format
 
 import (
 	"fmt"
+	"strings"
 	"time"
+
+	"github.com/charmbracelet/x/ansi"
 )
 
 // Bytes renders a size like 512M, 1.5G, 32G, 1.2T.
@@ -53,4 +56,30 @@ func Duration(d time.Duration) string {
 		return fmt.Sprintf("%dm%02ds", int(d.Minutes()), int(d.Seconds())%60)
 	}
 	return fmt.Sprintf("%dh%02dm", int(d.Hours()), int(d.Minutes())%60)
+}
+
+// Wrap breaks lines wider than w (ANSI styling kept), indenting the
+// continuation lines by two spaces, so long log lines stay readable instead
+// of being cut off at the screen edge.
+func Wrap(s string, w int) string {
+	if w < 10 {
+		return s
+	}
+	lines := strings.Split(s, "\n")
+	out := make([]string, 0, len(lines))
+	for _, l := range lines {
+		if ansi.StringWidth(l) <= w {
+			out = append(out, l)
+			continue
+		}
+		parts := strings.Split(ansi.Wrap(l, w, ""), "\n")
+		out = append(out, parts[0])
+		if len(parts) > 1 {
+			rest := strings.Join(parts[1:], " ")
+			for _, p := range strings.Split(ansi.Wrap(rest, w-3, ""), "\n") {
+				out = append(out, "   "+p)
+			}
+		}
+	}
+	return strings.Join(out, "\n")
 }
