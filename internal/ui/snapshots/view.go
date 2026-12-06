@@ -427,6 +427,15 @@ func (m *Model) viewRestore() string {
 	switch {
 	case len(r.missing) > 0:
 		note = "  " + theme.Err.Render("won't work: "+quoteList(r.missing)+" is not usable here")
+	case b.GuestKind() == pve.KindLXC && len(r.origin) > 1:
+		// pct restore takes one storage for all of a container's volumes.
+		storage = "original: " + r.origin[0]
+		note = "  all disks go here (they were on " + strings.Join(r.origin, ", ") + ")"
+	case b.GuestKind() == pve.KindLXC && len(r.origin) == 1:
+		storage = "original: " + r.origin[0]
+		note = "  where the disks were"
+	case b.GuestKind() == pve.KindLXC:
+		note = "  " + theme.Err.Render("unknown for this backup: pick a storage")
 	case len(r.origin) > 0:
 		note += " (" + strings.Join(r.origin, ", ") + ")"
 	}

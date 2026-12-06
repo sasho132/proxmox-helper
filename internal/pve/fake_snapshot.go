@@ -299,6 +299,11 @@ func (f *Fake) RestoreBackup(ctx context.Context, b Backup, opt RestoreOptions, 
 		}
 	}
 	storage := opt.Storage
+	if storage == "" && kind == KindLXC {
+		// Like pct restore: no --storage means "local", which can't hold
+		// containers on this node.
+		return fmt.Errorf("storage: storage 'local' does not support container directories")
+	}
 	if storage == "" {
 		cfg, _ := f.BackupConfig(ctx, b)
 		for _, st := range ConfigStorages(cfg, kind) {

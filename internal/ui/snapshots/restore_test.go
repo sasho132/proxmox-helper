@@ -1,6 +1,7 @@
 package snapshots
 
 import (
+	"errors"
 	"testing"
 
 	"proxmox-helper/internal/pve"
@@ -70,5 +71,40 @@ func TestRestoreUnusableOriginalStorage(t *testing.T) {
 		if r.storage != wantStorage {
 			t.Errorf("%v: storage choice %d, want %d", c.origin, r.storage, wantStorage)
 		}
+	}
+}
+
+// pct restore without --storage falls back to "local", not the original
+// storage, and fails if local can't hold containers ("storage 'local' does
+// not support container directories"). "Original" must pass the root
+// disk's storage explicitly.
+func TestRestoreContainerOriginalPassesStorage(t *testing.T) {
+	m := New(pve.NewFake())
+	m.real = []pve.Guest{{VMID: 100, Name: "pihole", Kind: pve.KindLXC, Status: "running"}}
+	m.guests = m.real
+	m.disks = []pve.StorageStatus{
+		{Name: "local", Type: "dir", Content: "backup,iso,vztmpl", Active: true, Enabled: true},
+		{Name: "local-lvm", Type: "lvmthin", Content: "images,rootdir", Active: true, Enabled: true},
+		{Name: "tank", Type: "zfspool", Content: "images,rootdir", Active: true, Enabled: true},
+	}
+	b := pve.Backup{VMID: 100, Volid: "local:backup/vzdump-lxc-100-x.tar.zst"}
+
+	m.openRestore(b)
+	m.applyBackupConfig(backupCfgMsg{volid: b.Volid, storages: []string{"tank", "local-lvm"}})
+	if m.restore.storage != 0 {
+		t.Fatalf("usable original storage should stay selected, got %d", m.restore.storage)
+	}
+	m.restore.idInput.SetValue("200")
+	m.submitRestore()
+	if m.restore.err != "" || m.restore.opt.Storage != "tank" {
+		t.Errorf("original should pass the root disk's storage: storage %q, err %q", m.restore.opt.Storage, m.restore.err)
+	}
+
+	// Config unreadable: a storage must be chosen, so one is preselected.
+	m.mode = modeList
+	m.openRestore(b)
+	m.applyBackupConfig(backupCfgMsg{volid: b.Volid, err: errors.New("timeout")})
+	if m.restore.storage != 1 {
+		t.Errorf("unknown origin should preselect a storage, got %d", m.restore.storage)
 	}
 }

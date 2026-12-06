@@ -97,8 +97,12 @@ func (m *Model) applyBackupConfig(msg backupCfgMsg) {
 	if m.mode != modeRestore || msg.volid != r.backup.Volid {
 		return
 	}
+	lxc := r.backup.GuestKind() == pve.KindLXC
 	if msg.err != nil {
 		r.cfgErr = msg.err.Error()
+		if lxc && r.storage == 0 && len(m.restoreStorages()) > 0 {
+			r.storage = 1 // a container restore needs an explicit storage
+		}
 		return
 	}
 	have := map[string]bool{}
@@ -111,7 +115,7 @@ func (m *Model) applyBackupConfig(msg backupCfgMsg) {
 			r.missing = append(r.missing, st)
 		}
 	}
-	if len(r.missing) > 0 && r.storage == 0 && len(m.restoreStorages()) > 0 {
+	if (len(r.missing) > 0 || lxc && len(r.origin) == 0) && r.storage == 0 && len(m.restoreStorages()) > 0 {
 		r.storage = 1
 	}
 }
@@ -194,6 +198,15 @@ func (m *Model) submitRestore() tea.Cmd {
 	} else if len(r.missing) > 0 {
 		r.err = fmt.Sprintf("storage %s can't take these disks here: pick a storage", quoteList(r.missing))
 		return nil
+	} else if b.GuestKind() == pve.KindLXC {
+		// pct restore without --storage does not use the original storage:
+		// it defaults to "local", which usually can't hold containers. So
+		// "original" means the root disk's storage, passed explicitly.
+		if len(r.origin) == 0 {
+			r.err = "could not tell where the container's disks were: pick a storage"
+			return nil
+		}
+		opt.Storage = r.origin[0]
 	}
 	kind := map[pve.Kind]string{pve.KindLXC: "CT", pve.KindQemu: "VM"}[b.GuestKind()]
 	when := b.Time.Format("2006-01-02 15:04")
