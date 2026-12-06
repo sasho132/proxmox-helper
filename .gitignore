@@ -1,0 +1,5 @@
+# Build output
+/bin/
+
+# Prebuilt reference binary (the original tool this project replaces)
+/lxc-updater
