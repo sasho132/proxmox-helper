@@ -50,9 +50,11 @@ their app, not the container's OS. So the `helper` and `update` methods
 first upgrade the OS packages with the container's package manager, then run
 the script. They show as e.g. `helper:jellyfin+apt-get` or `update+apt-get`.
 If the OS upgrade fails, the script is not run. To run only the script, use
-`helper-only` or `update-only`: press `m`, or set it in `updater.methods`. Updates run in parallel (`concurrency`, 4 by default). After each
-update the Updater checks `/var/run/reboot-required` and can restart the
-container for you.
+`helper-only` or `update-only`: press `m`, or set it in `updater.methods`.
+
+Updates run in parallel (`concurrency`, 4 by default). After each update the
+Updater checks `/var/run/reboot-required` and can restart the container for
+you.
 
 | Key | Action |
 | --- | --- |
