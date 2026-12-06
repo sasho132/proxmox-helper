@@ -164,7 +164,26 @@ func run(ctx context.Context, name string, args ...string) ([]byte, error) {
 	return nil, fmt.Errorf("%s %s: %s", name, strings.Join(args, " "), msg)
 }
 
+// lastLine is the last line of a command's output that says what went
+// wrong. Proxmox tools end a rejected call with their usage text
+// ("qmrestore <archive> <vmid> [OPTIONS]"), so trailing usage lines are
+// skipped in favour of the error above them.
 func lastLine(s string) string {
 	lines := strings.Split(strings.TrimSpace(s), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		l := strings.TrimSpace(lines[i])
+		if l == "" || isUsageLine(lines[i]) {
+			continue
+		}
+		return l
+	}
 	return strings.TrimSpace(lines[len(lines)-1])
+}
+
+func isUsageLine(l string) bool {
+	t := strings.TrimSpace(l)
+	return strings.HasPrefix(t, "USAGE:") || strings.Contains(t, "[OPTIONS]") ||
+		// option descriptions under the usage line are indented, e.g.
+		// "       --storage <storage ID>"
+		(t != l && strings.HasPrefix(t, "-"))
 }

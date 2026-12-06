@@ -43,16 +43,31 @@ func (n *Node) RestoreBackup(ctx context.Context, b Backup, opt RestoreOptions, 
 	if opt.Storage != "" {
 		args = append(args, "--storage", opt.Storage)
 	}
+	lxc := b.GuestKind() == KindLXC
 	for _, f := range []struct {
 		flag string
 		on   bool
-	}{{"--force", opt.Force}, {"--unique", opt.Unique}, {"--start", opt.Start}} {
+	}{
+		{"--force", opt.Force},
+		{"--unique", opt.Unique},
+		// pct restore can start the container; qmrestore has no such
+		// option (it exits 255 on it), so VMs are started with qm below.
+		{"--start", opt.Start && lxc},
+	} {
 		if f.on {
 			args = append(args, f.flag, "1")
 		}
 	}
-	_, err := stream(ctx, onLine, name, args...)
-	return err
+	if _, err := stream(ctx, onLine, name, args...); err != nil {
+		return err
+	}
+	if opt.Start && !lxc {
+		onLine(fmt.Sprintf("starting VM %d…", opt.VMID))
+		if _, err := stream(ctx, onLine, "qm", "start", id); err != nil {
+			return fmt.Errorf("restored, but the VM did not start: %w", err)
+		}
+	}
+	return nil
 }
 
 // NextVMID returns the lowest free VMID in the cluster (want 0), or checks
