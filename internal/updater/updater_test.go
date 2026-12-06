@@ -1,6 +1,8 @@
 package updater
 
 import (
+	"os"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -115,5 +117,98 @@ func TestPruneList(t *testing.T) {
 	}
 	if n := SnapshotName(now); pve.ValidSnapshotName(n) != nil {
 		t.Errorf("%s is not a valid snapshot name", n)
+	}
+}
+
+func TestHelperUpdatesOSFirst(t *testing.T) {
+	d := Detection{
+		Helper:   &Method{Kind: KindHelper, Service: "jellyfin", Path: "/usr/bin/update"},
+		Managers: []string{"apt-get"},
+	}
+	m, err := Resolve(d, "", "")
+	if err != nil || m.Key() != "helper" || m.OS != "apt-get" || m.Label() != "helper:jellyfin+apt-get" {
+		t.Fatalf("auto should pick helper with the OS upgrade: %+v %v", m, err)
+	}
+	only, err := Resolve(d, KeyHelperOnly, "")
+	if err != nil || only.OS != "" || only.Key() != KeyHelperOnly {
+		t.Fatalf("helper-only: %+v %v", only, err)
+	}
+	// Without a package manager, helper-only is simply the helper.
+	bare := Detection{Helper: d.Helper}
+	if m, err := Resolve(bare, KeyHelperOnly, ""); err != nil || m.OS != "" {
+		t.Errorf("helper-only without package manager: %+v %v", m, err)
+	}
+	if m, _ := Resolve(bare, "", ""); m.OS != "" {
+		t.Errorf("no package manager, no OS step: %+v", m)
+	}
+}
+
+func TestUpdateScriptUpdatesOSFirst(t *testing.T) {
+	d := Detection{
+		Update:   &Method{Kind: KindUpdate, Path: "/usr/local/bin/update"},
+		Managers: []string{"apt-get"},
+	}
+	m, err := Resolve(d, "", "")
+	if err != nil || m.Key() != "update" || m.OS != "apt-get" || m.Label() != "update+apt-get" {
+		t.Fatalf("auto should pick the update script with the OS upgrade, not bare apt-get: %+v %v", m, err)
+	}
+	only, err := Resolve(d, KeyUpdateOnly, "")
+	if err != nil || only.OS != "" || only.Key() != KeyUpdateOnly {
+		t.Fatalf("update-only: %+v %v", only, err)
+	}
+	if m, err := Resolve(d, "apt-get", ""); err != nil || m.Kind != KindPkg {
+		t.Errorf("the package manager alone must stay selectable: %+v %v", m, err)
+	}
+	if m, err := Resolve(Detection{Update: d.Update}, KeyUpdateOnly, ""); err != nil || m.OS != "" {
+		t.Errorf("update-only without package manager: %+v %v", m, err)
+	}
+	// A helper still wins over a plain update script.
+	d.Helper = &Method{Kind: KindHelper, Service: "pihole", Path: "/usr/bin/update"}
+	if m, _ := Resolve(d, "", ""); m.Kind != KindHelper {
+		t.Errorf("helper should come before the plain update script: %+v", m)
+	}
+}
+
+// Runs the generated script with stand-ins for the package manager and the
+// update script, to check the order and that a failed OS upgrade stops the
+// app update. Covers both community-scripts helpers and plain update scripts.
+func TestUpdateScriptsRun(t *testing.T) {
+	dir := t.TempDir()
+	script := dir + "/update"
+	if err := os.WriteFile(script, []byte("#!/bin/sh\necho app-updated PHS_SILENT=$PHS_SILENT\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range []Method{
+		{Kind: KindHelper, Service: "jellyfin", Path: script, OS: "apt-get"},
+		{Kind: KindUpdate, Path: script, OS: "apt-get"},
+	} {
+		silent := ""
+		if m.Kind == KindHelper {
+			silent = "1"
+		}
+		for _, c := range []struct {
+			name, osCmd, want string
+			ok                bool
+		}{
+			{"os ok", "echo os-updated",
+				"==> OS packages (apt-get)\nos-updated\n==> " + m.Label() + ": app update\napp-updated PHS_SILENT=" + silent + "\n", true},
+			{"os fails", "echo os-failed; exit 100", "==> OS packages (apt-get)\nos-failed\n", false},
+		} {
+			s := Settings{SilentHelper: true, Commands: map[string]Commands{"apt-get": {Update: c.osCmd}}}
+			sh, interactive, err := s.UpdateScript(m)
+			if err != nil || interactive {
+				t.Fatal(err, interactive)
+			}
+			sh = strings.ReplaceAll(sh, "/tmp/.nc", dir+"/nc") // keep the test out of /tmp
+			cmd := exec.Command("sh", "-c", sh)
+			cmd.Env = []string{"PATH=/usr/bin:/bin"}
+			out, err := cmd.Output()
+			if (err == nil) != c.ok {
+				t.Errorf("%s/%s: exit error %v, want ok=%v", m.Kind, c.name, err, c.ok)
+			}
+			if string(out) != c.want {
+				t.Errorf("%s/%s: output\n%q\nwant\n%q", m.Kind, c.name, out, c.want)
+			}
+		}
 	}
 }

@@ -479,13 +479,25 @@ func (m *Model) openPicker() {
 func describe(o upd.Method) string {
 	switch o.Kind {
 	case upd.KindHelper:
-		return fmt.Sprintf("%-16s community-scripts update (%s)", o.Label(), o.Path)
+		if o.OS != "" {
+			return fmt.Sprintf("%-24s OS packages (%s), then the app (%s)", o.Label(), o.OS, o.Path)
+		}
+		if o.AppOnly {
+			return fmt.Sprintf("%-24s app only, OS packages are not upgraded (%s)", o.Key(), o.Path)
+		}
+		return fmt.Sprintf("%-24s community-scripts update (%s)", o.Label(), o.Path)
 	case upd.KindPkg:
-		return fmt.Sprintf("%-16s package manager", o.Label())
+		return fmt.Sprintf("%-24s package manager", o.Label())
 	case upd.KindUpdate:
-		return fmt.Sprintf("%-16s update command (%s)", o.Label(), o.Path)
+		if o.OS != "" {
+			return fmt.Sprintf("%-24s OS packages (%s), then your update script (%s)", o.Label(), o.OS, o.Path)
+		}
+		if o.AppOnly {
+			return fmt.Sprintf("%-24s your update script only, OS packages are not upgraded (%s)", o.Key(), o.Path)
+		}
+		return fmt.Sprintf("%-24s update script (%s)", o.Label(), o.Path)
 	case upd.KindCustom:
-		return fmt.Sprintf("%-16s %s", o.Label(), o.Command)
+		return fmt.Sprintf("%-24s %s", o.Label(), o.Command)
 	}
 	return o.Label()
 }

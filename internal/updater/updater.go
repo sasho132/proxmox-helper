@@ -39,12 +39,33 @@ type Method struct {
 	Path    string // KindHelper, KindUpdate: path of the update script
 	Service string // KindHelper: app name from the script
 	Command string // KindCustom
+	// OS is the package manager whose upgrade runs before an update script
+	// (KindHelper, KindUpdate). Those scripts update an app (Jellyfin,
+	// Pi-hole, your own service, ...) but usually not the container's OS
+	// packages. Empty for script-only updates.
+	OS string
+	// AppOnly marks a script update the user chose to run without the OS
+	// upgrade although a package manager exists.
+	AppOnly bool
 }
+
+// Method keys for update scripts run without the OS upgrade.
+const (
+	KeyHelperOnly = "helper-only"
+	KeyUpdateOnly = "update-only"
+)
+
+// runsScript is true for the kinds that run an update script found in the
+// container, the ones that get an OS upgrade first.
+func (m Method) runsScript() bool { return m.Kind == KindHelper || m.Kind == KindUpdate }
 
 // Key is the value used in the config's "methods" map and the picker.
 func (m Method) Key() string {
-	if m.Kind == KindPkg {
+	switch {
+	case m.Kind == KindPkg:
 		return m.Manager
+	case m.runsScript() && m.AppOnly:
+		return string(m.Kind) + "-only"
 	}
 	return string(m.Kind)
 }
@@ -53,10 +74,19 @@ func (m Method) Key() string {
 func (m Method) Label() string {
 	switch m.Kind {
 	case KindHelper:
+		l := "helper"
 		if m.Service != "" {
-			return "helper:" + m.Service
+			l += ":" + m.Service
 		}
-		return "helper"
+		if m.OS != "" {
+			l += "+" + m.OS
+		}
+		return l
+	case KindUpdate:
+		if m.OS != "" {
+			return "update+" + m.OS
+		}
+		return "update"
 	case KindPkg:
 		return m.Manager
 	}
@@ -175,28 +205,40 @@ func sanitize(s string) string {
 	}, s)
 }
 
-// Options are the methods the user can pick for this container, best first.
-// custom is offered when the container has an override command.
+// Options are the methods the user can pick for this container, best first:
+// custom (when the container has an override command), the helper script,
+// the plain update script, then the package managers.
+//
+// An update script (helper or plain) comes first with the OS upgrade in front
+// of it and, when there is a package manager, also on its own. It ranks above
+// the bare package manager because it does everything that does, plus the app.
 func (d Detection) Options(override string) []Method {
 	var out []Method
 	if override != "" {
 		out = append(out, Method{Kind: KindCustom, Command: override})
 	}
-	if d.Helper != nil {
-		out = append(out, *d.Helper)
+	for _, script := range []*Method{d.Helper, d.Update} {
+		if script == nil {
+			continue
+		}
+		if len(d.Managers) == 0 {
+			out = append(out, *script)
+			continue
+		}
+		withOS, only := *script, *script
+		withOS.OS = d.Managers[0]
+		only.AppOnly = true
+		out = append(out, withOS, only)
 	}
 	for _, m := range d.Managers {
 		out = append(out, Method{Kind: KindPkg, Manager: m})
-	}
-	if d.Update != nil {
-		out = append(out, *d.Update)
 	}
 	return out
 }
 
 // Resolve picks the method for a container. want is "", "auto", or a Key
-// ("helper", "update", "custom", or a manager name). An override command
-// wins in auto mode.
+// ("helper", "helper-only", "update", "update-only", "custom", or a manager
+// name). An override command wins in auto mode.
 func Resolve(d Detection, want, override string) (Method, error) {
 	opts := d.Options(override)
 	if want == "" || want == "auto" {
@@ -211,6 +253,15 @@ func Resolve(d Detection, want, override string) (Method, error) {
 	for _, o := range opts {
 		if o.Key() == want {
 			return o, nil
+		}
+	}
+	// Without a package manager a script already runs on its own.
+	if len(d.Managers) == 0 {
+		if want == KeyHelperOnly && d.Helper != nil {
+			return *d.Helper, nil
+		}
+		if want == KeyUpdateOnly && d.Update != nil {
+			return *d.Update, nil
 		}
 	}
 	return Method{}, fmt.Errorf("method %q is not available", want)
@@ -268,15 +319,24 @@ func (s Settings) UpdateScript(m Method) (script string, interactive bool, err e
 		}
 		return markUpdate + "export LC_ALL=C LANG=C; " + c.Update, false, nil
 	case KindHelper:
-		if !s.SilentHelper {
-			return markUpdate + shellQuote(m.Path), true, nil
+		app := shellQuote(m.Path)
+		if s.SilentHelper {
+			// Helper scripts call clear and expect a terminal: give them a
+			// no-op clear and a dumb TERM, and ask them not to prompt.
+			app = `mkdir -p /tmp/.nc && printf '#!/bin/sh\n:\n' > /tmp/.nc/clear && chmod +x /tmp/.nc/clear && ` +
+				`export PATH=/tmp/.nc:$PATH TERM=dumb PHS_SILENT=1; ` + app
 		}
-		// Helper scripts call clear and expect a terminal: give them a no-op
-		// clear and a dumb TERM, and ask them not to prompt.
-		return markUpdate + `mkdir -p /tmp/.nc && printf '#!/bin/sh\n:\n' > /tmp/.nc/clear && chmod +x /tmp/.nc/clear && ` +
-			`export PATH=/tmp/.nc:$PATH TERM=dumb PHS_SILENT=1; ` + shellQuote(m.Path), false, nil
+		pre, err := s.osFirst(m)
+		if err != nil {
+			return "", false, err
+		}
+		return markUpdate + pre + app, !s.SilentHelper, nil
 	case KindUpdate:
-		return markUpdate + "export LC_ALL=C LANG=C; " + shellQuote(m.Path), false, nil
+		pre, err := s.osFirst(m)
+		if err != nil {
+			return "", false, err
+		}
+		return markUpdate + pre + "export LC_ALL=C LANG=C; " + shellQuote(m.Path), false, nil
 	case KindCustom:
 		if m.Command == "" {
 			return "", false, fmt.Errorf("custom command is not configured")
@@ -284,6 +344,22 @@ func (s Settings) UpdateScript(m Method) (script string, interactive bool, err e
 		return markUpdate + m.Command, false, nil
 	}
 	return "", false, fmt.Errorf("unknown method %q", m.Kind)
+}
+
+// osFirst is the script prefix that upgrades the OS packages before an
+// update script, or "" when m has no OS step. It runs in a subshell so its
+// locale settings don't leak into the script, and the script only runs if
+// the upgrade worked.
+func (s Settings) osFirst(m Method) (string, error) {
+	if m.OS == "" {
+		return "", nil
+	}
+	c, err := s.commands(m.OS)
+	if err != nil {
+		return "", err
+	}
+	return "echo '==> OS packages (" + m.OS + ")'; ( export LC_ALL=C LANG=C; " + c.Update + " ) || exit $?\n" +
+		"echo '==> " + strings.ReplaceAll(m.Label(), "'", "") + ": app update'\n", nil
 }
 
 // ParseCount reads the number on the last non-empty line of a check's output.

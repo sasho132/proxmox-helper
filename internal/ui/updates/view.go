@@ -168,7 +168,7 @@ func (m *Model) columns() []column {
 	for _, i := range m.visible {
 		methodW = max(methodW, lipgloss.Width(m.methodText(m.rows[i])))
 	}
-	methodW = min(methodW, 22)
+	methodW = min(methodW, 28)
 	cols := []column{{width: 3}, {width: 5, right: true}, {width: nameW}, {width: methodW}, {width: 7, right: true}}
 	used := 1
 	for _, c := range cols {

@@ -39,11 +39,18 @@ detects:
 - a **community-scripts helper** (`/usr/bin/update` from the Proxmox VE
   Helper-Scripts), which updates the app
 - a **package manager**: apt-get, dnf5, dnf, yum, pacman, apk or zypper
-- a plain **`update` command** on the PATH
+- a plain **`update` script** on the PATH, such as your own `/usr/local/bin/update`
 - a **custom command** from the config
 
-Auto mode picks one in this order: custom > helper > package manager >
-`update`. Updates run in parallel (`concurrency`, 4 by default). After each
+Auto mode picks one in this order: custom > helper > `update` script >
+package manager.
+
+Update scripts, whether a helper or your own `update`, usually update only
+their app, not the container's OS. So the `helper` and `update` methods
+first upgrade the OS packages with the container's package manager, then run
+the script. They show as e.g. `helper:jellyfin+apt-get` or `update+apt-get`.
+If the OS upgrade fails, the script is not run. To run only the script, use
+`helper-only` or `update-only`: press `m`, or set it in `updater.methods`. Updates run in parallel (`concurrency`, 4 by default). After each
 update the Updater checks `/var/run/reboot-required` and can restart the
 container for you.
 
@@ -168,7 +175,7 @@ updater:
     exclude: ["db-*"]         # exclude wins over only
   methods:                    # per container, keyed by VMID or name
     105: apt-get
-    pihole: helper
+    jellyfin: helper-only     # app only; "helper" also upgrades OS packages
   overrides:                  # custom update command per container
     my-app: "cd /opt/app && git pull && systemctl restart app"
   distros:                    # replace a package manager's commands

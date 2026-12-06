@@ -188,12 +188,19 @@ updater:
   #  exclude: ["db-*"]
 
   # Per-container update method, keyed by VMID or name. Values: auto, helper,
-  # update, custom, or a package manager (apt-get, dnf5, dnf, yum, pacman, apk,
-  # zypper). auto prefers: custom override > helper script > package manager >
-  # generic update command. Press m in the updater to change it for a session.
+  # helper-only, update, update-only, custom, or a package manager (apt-get,
+  # dnf5, dnf, yum, pacman, apk, zypper). auto prefers: custom override >
+  # helper script > update script (an "update" command on PATH, e.g.
+  # /usr/local/bin/update) > package manager. Press m in the updater to
+  # change it for a session.
+  #
+  # helper and update upgrade the container's OS packages with its package
+  # manager first, then run the script, which usually only updates the app
+  # (Jellyfin, Pi-hole, your own service, ...). helper-only and update-only
+  # run just the script.
   methods: {}
   #  105: apt-get
-  #  pihole: helper
+  #  jellyfin: helper-only
 
   # Per-container custom update command, keyed by VMID or name. With method
   # auto (or custom) this command is used.

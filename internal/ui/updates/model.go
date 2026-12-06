@@ -433,7 +433,9 @@ func (m *Model) apply(e event) tea.Cmd {
 		} else {
 			m.batch.ok++
 			r.failed, r.result = false, "updated in "+fmtDur(e.dur)
-			if r.method.Kind == upd.KindPkg {
+			// The pending count is the package manager's, so it is only
+			// known to be zero if the update ran the package manager.
+			if r.method.Kind == upd.KindPkg || r.method.OS != "" {
 				r.pending = 0
 			} else {
 				r.pending = -1

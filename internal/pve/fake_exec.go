@@ -13,7 +13,7 @@ import (
 // What the fake containers have installed, by VMID: the detect script's output.
 var fakeDetect = map[int]string{
 	100: "helper\tpihole\t/usr/bin/update\npkg\tapt-get\n",
-	101: "pkg\tapt-get\n",
+	101: "update\t\t/usr/local/bin/update\npkg\tapt-get\n", // its own update script
 	103: "helper\tjellyfin\t/usr/bin/update\npkg\tapt-get\n",
 	104: "pkg\tapt-get\n", // its update fails: dpkg lock
 	106: "pkg\tapk\n",
@@ -27,7 +27,7 @@ func (f *Fake) ensureExecState() {
 		for id := range fakeDetect {
 			f.pkgPending[id] = rand.IntN(30)
 		}
-		f.pkgPending[101] = 0
+		f.pkgPending[101] = 4
 	}
 }
 
@@ -95,7 +95,12 @@ func (f *Fake) fakeUpdate(ctx context.Context, vmid int, script string, onLine f
 	n := f.pkgPending[vmid]
 	f.mu.Unlock()
 
-	if strings.Contains(script, "PHS_SILENT") {
+	helper := strings.Contains(script, "PHS_SILENT")
+	osFirst := strings.Contains(script, "==> OS packages")
+	if osFirst {
+		emit("==> OS packages (apt-get)")
+	}
+	if helper && !osFirst {
 		emit("  ✓ Checking for updates")
 		emit("  ✓ Stopping service")
 	} else {
@@ -118,7 +123,17 @@ func (f *Fake) fakeUpdate(ctx context.Context, vmid int, script string, onLine f
 		emit(fmt.Sprintf("Unpacking libfake%d (1.%d.%d) over (1.%d.%d) ...", i, i, vmid%7, i, vmid%7-1))
 		emit(fmt.Sprintf("Setting up libfake%d (1.%d.%d) ...", i, i, vmid%7))
 	}
-	if strings.Contains(script, "PHS_SILENT") {
+	if !helper && osFirst {
+		emit("==> update+apt-get: app update")
+		emit("Pulling latest config from git... done")
+		emit("Reloading nginx... done")
+	}
+	if helper {
+		if osFirst {
+			emit("==> app update")
+			emit("  ✓ Checking for updates")
+			emit("  ✓ Stopping service")
+		}
 		emit("  ✓ Updated application")
 		emit("  ✓ Started service")
 	}
