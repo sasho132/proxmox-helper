@@ -234,3 +234,7 @@ internal/ui/host/       Host tab
 Each tab implements `ui.Screen`. To add a feature, extend `pve.Backend`,
 implement it in both the real node and the fake one, and the UI can be
 developed and tested with `--fake`.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
